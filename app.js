@@ -5,6 +5,39 @@ const all = (node,selector) => Array.from(node.querySelectorAll(selector));
 const db = JSON.parse($("catalog").textContent);
 const {papers,guides,states} = db;
 const pages = new Map(), index = new Map();
+const routes = papers.flatMap(p=>p.chapters.map(ch=>ch.route));
+const homeTitle=document.title;
+const themeKey="paper-shelf.theme";
+const preference=matchMedia("(prefers-color-scheme: dark)");
+let customTheme;
+try{customTheme=localStorage.getItem(themeKey)}catch{}
+function applyTheme(){
+  const dark=customTheme?customTheme==="dark":preference.matches;
+  document.documentElement.dataset.theme=dark?"dark":"light";
+  const button=$("theme");
+  button.setAttribute("aria-label",button.title=dark?"切换到浅色模式":"切换到深色模式");
+  button.querySelector("use").setAttribute("href",dark?"#i-sun":"#i-moon");
+}
+$("theme").onclick=()=>{
+  customTheme=document.documentElement.dataset.theme==="dark"?"light":"dark";
+  applyTheme();
+  try{localStorage.setItem(themeKey,customTheme)}catch{}
+};
+preference.addEventListener?.("change",applyTheme);
+applyTheme();
+function icon(name){
+  const ns="http://www.w3.org/2000/svg";
+  const svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");
+  svg.setAttribute("class","icon");svg.setAttribute("aria-hidden","true");
+  use.setAttribute("href","#i-"+name);svg.append(use);
+  return svg;
+}
+function chapterLink(parent,ch,active=false){
+  const a=link(parent,ch.label,"#"+ch.route);
+  a.prepend(icon(ch.key==="read"?"book":ch.key));
+  if(active)a.setAttribute("aria-current","page");
+  return a;
+}
 const lastBatch = Math.max(...papers.map(p=>p.batch));
 const storageKey = "paper-shelf.public.v1";
 const book = $("book"), menu = $("menu"), slot = $("articleSlot"), shelf = $("shelf");
@@ -35,7 +68,7 @@ for(const p of papers){
 }
 for(const g of guides)pages.set(g.id,{guide:g});
 function readRecords(raw){
-  if(!raw||raw.version!==1||typeof raw.entries!=="object"||!raw.entries||Array.isArray(raw.entries))throw Error("不是书架的第 1 版记录文件");
+  if(!raw||raw.version!==1||typeof raw.entries!=="object"||!raw.entries||Array.isArray(raw.entries))throw Error("请使用个人精读库导出的第 1 版记录文件");
   const entries={};
   for(const p of papers){
     if(!Object.prototype.hasOwnProperty.call(raw.entries,p.id))continue;
@@ -66,15 +99,21 @@ function setRecord(p,props){
   data.entries[p.id]=next;save();
   window.dispatchEvent(new CustomEvent("bookshelf:progress",{detail:{id:p.id,...next}}));
 }
+function updateSummary(){
+  const read=papers.filter(p=>states.indexOf(record(p).state)>=2).length;
+  $("doneCount").textContent="已精读 "+read+" / "+papers.length;
+  $("recordSummary").textContent="共 "+papers.length+" 篇，已精读 "+read+" 篇，收藏 "+papers.filter(p=>record(p).star).length+" 篇";
+}
 function status(){
-  const read=papers.filter(p=>states.indexOf(record(p).state)>=2);
-  $("doneCount").textContent="已精读 "+read.length+" / "+papers.length;
+  updateSummary();
   const last=papers.find(p=>p.id===data.last), resume=$("continue");
   resume.replaceChildren();resume.hidden=!last;
   if(last){
-    const r=record(last);
-    const name=last.chapters.find(a=>a.route===r.route).label;
-    link(resume,"接着读　"+last.name+"　/　"+name+"","#"+r.route+(r.anchor?"/"+encodeURIComponent(r.anchor):""));
+    const r=record(last),ch=last.chapters.find(a=>a.route===r.route);
+    const a=link(resume,"","#"+r.route+(r.anchor?"/"+encodeURIComponent(r.anchor):""));
+    a.append(icon("book"));
+    make(a,"span","继续阅读");make(a,"strong",last.name);make(a,"span",ch.label);
+    a.append(icon("arrow"));
   }
 }
 function setFont(n){
@@ -87,78 +126,100 @@ for(const label of states){
   $("state").add(new Option(label,label));
   $("progress").add(new Option(label,label));
 }
-$("summary").textContent="论文精读　 /　 空间与视频推理　 /　 "+papers.length+" 篇";
-$("origin").textContent="每篇包含精读、实现和组会自测。文中的图表链接指向原论文或作者资料，页码按 PDF 文件计算。";
-for(const g of [...guides].reverse()){
-  const a=link($("guides"),g.title+"","#"+g.id);
-  a.title=g.detail||g.title;
-}
-const filters=[["all","全部"],["recent","最新一批"],["conference","会议"],["journal","期刊"],["star","收藏"]];
+const filters=[["all","全部"],["conference","会议"],["journal","期刊"],["star","收藏"]];
 for(const [key,label] of filters){
   const b=make($("filters"),"button",label);
-  b.dataset.value=key;b.onclick=()=>{setRange(key);filter()};
+  b.dataset.value=key;
+  make(b,"span","");
+  b.onclick=()=>{setRange(key);filter()};
 }
 function setRange(key){
   range=key;
-  const hash=key==="recent"?"#batch-"+lastBatch:"#home";
-  if(hash!==location.hash)history.replaceState(null,"",hash);
+  if(location.hash.startsWith("#batch-"))history.replaceState(null,"","#home");
 }
 function starButton(parent,p){
   const star=make(parent,"button","","favorite");
+  star.append(icon("star"));
   function paint(){
     const active=record(p).star;
-    star.textContent=active?"★ 已收藏":"☆ 收藏";
     star.setAttribute("aria-pressed",String(active));
-    star.setAttribute("aria-label",(active?"取消收藏 ":"收藏 ")+p.name);
+    star.setAttribute("aria-label",star.title=(active?"取消收藏 ":"收藏 ")+p.name);
   }
-  star.onclick=()=>{setRecord(p,{star:!record(p).star});paint();if(!shelf.hidden)filter()};
+  star.onclick=()=>{
+    setRecord(p,{star:!record(p).star});paint();
+    if(shelf.hidden)return;
+    if(range==="star"){
+      filter();
+      ($("list").querySelector(".favorite")||$("filters").querySelector('[data-value="star"]')).focus({preventScroll:true});
+    }else{updateFilters()}
+  };
   paint();return star;
 }
 function card(p,query){
-  const item=make($("list"),"li",null);item.dataset.id=p.id;
+  const item=make($("list"),"li",null),url="#"+p.chapters[0].route;
+  item.dataset.id=p.id;
   make(item,"span",String(p.order).padStart(2,"0"),"num");
-  const box=make(item,"div",null), header=make(box,"h2",null), url="#"+p.chapters[0].route;
-  link(header,p.name,url);
-  make(header,"small",p.venue+"　·　"+p.topic);
-  make(box,"p",p.question);
-  const links=make(box,"div",null,"chapterLinks");
-  for(const ch of p.chapters)link(links,ch.label,"#"+ch.route);
-  starButton(links,p);
-  if(record(p).state!==states[0])make(links,"span",record(p).state,"badge");
+  const cover=link(item,"",url,"cover");
+  cover.tabIndex=-1;cover.setAttribute("aria-label","阅读 "+p.name);
+  const picture=make(cover,"img",null);
+  picture.alt=p.coverAlt;picture.width=236;picture.height=134;
+  picture.loading=p.order<=4?"eager":"lazy";picture.decoding="async";picture.src=p.cover;
+  const head=make(item,"div",null,"cardHead");
+  link(make(head,"h2",null),p.name,url);
+  const meta=make(head,"div",null,"meta");
+  make(meta,"span",p.venue,"venue");make(meta,"span",p.topic);
+  if(record(p).state!==states[0])make(meta,"span",record(p).state,"badge");
+  starButton(item,p);
+  make(item,"p",p.question);
+  const links=make(item,"div",null,"chapterLinks");
+  for(const ch of p.chapters)chapterLink(links,ch);
   if(query.length){
     const idx=index.get(p.id).text;
     const si=idx.findIndex(s=>query.every(q=>s.toLowerCase().includes(q)));
     if(si>=0){
       const text=idx[si],at=text.toLowerCase().indexOf(query[0]);
-      const snippet=(at>18?"…":"")+text.slice(Math.max(0,at-18),at+56)+(text.length>at+56?"…":"");
-      link(box,p.chapters[si].label+"　"+snippet,"#"+p.chapters[si].route,"snippet");
+      const a=link(item,"","#"+p.chapters[si].route,"snippet");
+      make(a,"strong",p.chapters[si].label+"  ");
+      a.append((at>18?"…":"")+text.slice(Math.max(0,at-18),at));
+      make(a,"mark",text.slice(at,at+query[0].length));
+      a.append(text.slice(at+query[0].length,at+56)+(text.length>at+56?"…":""));
     }
   }
-  const cover=link(item,"",url,"cover");
-  const picture=make(cover,"img",null);
-  picture.alt=p.coverAlt;picture.loading="lazy";picture.decoding="async";picture.src=p.cover;
+}
+function inRange(p,key){
+  return key==="all"||key===p.kind||key==="batch-"+p.batch||(key==="star"&&record(p).star);
+}
+function updateFilters(){
+  for(const b of all($("filters"),"button")){
+    const key=b.dataset.value;
+    b.setAttribute("aria-pressed",String(key===range));
+    b.querySelector("span").textContent=papers.filter(p=>inRange(p,key)).length;
+  }
 }
 function filter(){
   const words=$("search").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const state=$("state").value,topic=$("topic").value;
-  const match=p=>(range==="all"||range===p.kind||range==="batch-"+p.batch||(range==="recent"&&p.batch===lastBatch)||(range==="star"&&record(p).star))
-    &&(!state||state===record(p).state)&&(!topic||p.topic===topic)&&words.every(w=>index.get(p.id).plain.includes(w));
-  const subset=papers.filter(match);
+  const subset=papers.filter(p=>inRange(p,range)&&(!state||state===record(p).state)
+    &&(!topic||p.topic===topic)&&words.every(w=>index.get(p.id).plain.includes(w)));
   $("list").replaceChildren();
   subset.forEach(p=>card(p,words));
-  all($("filters"),"button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===range)));
-  const scope=range.startsWith("batch-")?"第 "+range.slice(6)+" 批　/　":"";
-  $("count").textContent=scope+"按推荐顺序　/　"+subset.length+" 篇";
+  updateFilters();
+  const filtered=words.length||topic||state||range!=="all";
+  $("count").textContent=filtered?"找到 "+subset.length+" 篇论文":"共 "+subset.length+" 篇论文，按推荐顺序排列";
+  $("reset").hidden=!filtered;
   $("empty").hidden=!!subset.length;
-  $("reset").hidden=!words.length&&!topic&&!state&&range==="all";
+  $("empty").textContent=range==="star"&&!papers.some(p=>record(p).star)
+    ?"还没有收藏。点击论文旁的星标即可收藏。":"没有匹配的论文，试试其他关键词或清除筛选。";
   status();
+  if(filtered)$("continue").hidden=true;
 }
 $("reset").onclick=()=>{$("search").value=$("topic").value=$("state").value="";setRange("all");filter()};
 $("search").addEventListener("input",filter);
 $("state").onchange=$("topic").onchange=filter;
 $("progress").onchange=()=>{if(currentPaper)setRecord(currentPaper,{state:$("progress").value})};
 $("manage").onclick=()=>{
-  $("persistence").textContent=canSave?"进度、收藏和上次阅读位置保存在当前浏览器。来源地址或浏览器改变后，请导入此前的备份。":"此环境无法持久保存，关闭页面前请导出记录。";
+  updateSummary();
+  $("persistence").textContent=canSave?"进度、收藏和上次阅读位置保存在当前浏览器。":"此环境无法持久保存，关闭页面前请导出记录。";
   setStatus("");$("records").showModal()
 };
 $("closeRecords").onclick=()=>$("records").close();
@@ -180,11 +241,27 @@ $("importFile").onchange=async ev=>{
   }catch(e){setStatus("导入失败。"+e.message)}
   ev.target.value="";
 };
-function picker(){
-  const open=menu.classList.toggle("show");$("tocToggle").setAttribute("aria-expanded",String(open));
-  if(open)window.scrollTo(0,0);
+function setMenu(open){
+  menu.classList.toggle("show",open);
+  $("tocToggle").setAttribute("aria-expanded",String(open));
+  if(open){
+    const current=menu.querySelector("#headings .active");
+    if(current)menu.scrollTop=Math.max(0,current.offsetTop-70);
+  }
 }
-$("tocToggle").onclick=picker;
+$("tocToggle").onclick=()=>setMenu(!menu.classList.contains("show"));
+document.addEventListener("click",ev=>{
+  if(!ev.target.closest("#menu,#tocToggle")||ev.target.closest("#menu a"))setMenu(false);
+});
+document.addEventListener("keydown",ev=>{
+  if(ev.key==="Escape"&&menu.classList.contains("show")){
+    setMenu(false);$("tocToggle").focus();
+  }
+  if(ev.key==="/"&&!ev.metaKey&&!ev.ctrlKey&&!ev.altKey&&!shelf.hidden&&!$("records").open
+    &&!ev.target.closest("input,select,textarea,[contenteditable]")){
+    ev.preventDefault();$("search").focus();$("search").select();
+  }
+});
 $("inc").onclick=()=>setFont(data.size+1);$("dec").onclick=()=>setFont(data.size-1);
 function update(){
   frame=0;
@@ -192,7 +269,8 @@ function update(){
   $("readProgress").style.width=(shown&&height>0?Math.min(100,Math.max(0,scrollY/height*100)):0)+"%";
   if(!shown)return;
   let active=null;
-  for(const [node] of toc)if(node.getBoundingClientRect().top<innerHeight*.23)active=node;
+  const threshold=Math.max(105,innerHeight*.23);
+  for(const [node] of toc)if(node.getBoundingClientRect().top<threshold)active=node;
   for(const [node,a] of toc)a.classList.toggle("active",node===active);
   if(currentPaper){
     const anchor=active?active.id:"";
@@ -203,31 +281,34 @@ function schedule(){if(!frame)frame=requestAnimationFrame(update)}
 function renderEntry(key,entry){
   shown=key;currentPaper=entry.p||null;
   const p=entry.p, g=entry.guide, title=g?g.title:p.name+"　/　"+entry.ch.label;
-  document.title=title+" · 组会书架";$("topline").textContent=title;
+  document.title=title+" · 个人精读库";$("topline").textContent=title;
   for(const id of ["tabs","external","nav","headings","prev","next"])$(id).replaceChildren();
-  $("progressBox").hidden=!p;
+  $("paperTools").hidden=!p;
   if(p){
     data.last=p.id;setRecord(p,{route:key,anchor:""});
-    for(const ch of p.chapters)link($("tabs"),ch.label,"#"+ch.route,ch.route===key?"active":"");
-    link($("external"),"原文 PDF　"+p.edition,p.pdf);
-    for(const extra of p.extra)link($("external"),extra.label+"",extra.path);
-    link($("external"),"发表页",p.publication);
+    for(const ch of p.chapters)chapterLink($("tabs"),ch,ch.route===key);
+    const sources=make($("external"),"div",null,"sources");
+    const source=link(sources,"原文 PDF",p.pdf);
+    make(source,"span",p.edition,"edition");source.append(icon("out"));
+    for(const extra of p.extra)link(sources,extra.label,extra.path).append(icon("out"));
+    link(sources,"发表页",p.publication).append(icon("out"));
     starButton($("external"),p);
     $("progress").value=record(p).state;
   }else{
-    link($("tabs"),"回到书架","#home","active");
+    link($("tabs"),"回到精读库","#home");
   }
-  for(const a of guides)link($("nav"),a.title,"#"+a.id,a===g?"active":"");
   for(const a of papers)link($("nav"),String(a.order).padStart(2,"0")+"　"+a.name,"#"+a.chapters[0].route,a===p?"active":"");
-  const routeList=[...pages.keys()],i=routeList.indexOf(key);
+  const i=routes.indexOf(key);
   const neighbor=(holder,dir)=>{
-    const dest=routeList[i+dir],n=pages.get(dest);
-    const text=!n?"书架":n.guide?n.guide.title:n.p===p?n.ch.label:n.p.name;
-    link($(holder),dir===1?text+"":"← "+text,"#"+(dest||"home"));
+    const dest=routes[i+dir],n=pages.get(dest);
+    const text=!n?"回到精读库":n.p===p?n.ch.label:n.p.name;
+    const a=link($(holder),text,"#"+(dest||"home"));
+    if(dir===1)a.append(icon("arrow"));else a.prepend(icon("arrow"));
   };
-  neighbor("next",1);neighbor("prev",-1);
+  if(p){neighbor("next",1);neighbor("prev",-1)}
+  else link($("prev"),"回到精读库","#home");
   slot.replaceChildren($("tpl-"+key).content.cloneNode(true));
-
+  menu.scrollTop=0;
   toc=all(slot,"h2").map(h=>[h,link($("headings"),h.textContent,"#"+key+"/"+encodeURIComponent(h.id))]);
   if($("desk")){
  const desk=$("desk"),floor=$("floor"), show=()=>{
@@ -247,7 +328,7 @@ if($("effectTitle")){
  let bench=0, effect=2;
  const fmt=x=>(x>0?"+":"")+x.toFixed(1);
  const row=(key,from,to)=>{
-   $("pair"+key).textContent=from.toFixed(1)+" "+to.toFixed(1);
+   $("pair"+key).textContent=from.toFixed(1)+" → "+to.toFixed(1);
    $("gain"+key).textContent=fmt(to-from);
    return to-from;
  };
@@ -322,10 +403,12 @@ if($("viewPhoto")){
 function page(){
   const [key,raw]=location.hash.slice(1).split("/"),entry=pages.get(key);
 
-  menu.classList.remove("show");$("tocToggle").setAttribute("aria-expanded","false");
+  setMenu(false);
+  $("homeTools").hidden=!!entry;$("topline").hidden=!entry;
   if(!entry){
-    if(papers.some(p=>key==="batch-"+p.batch))range=key==="batch-"+lastBatch?"recent":key;
-    document.title="组会书架 · 空间与视频推理";$("topline").textContent="空间与视频推理";
+    if(papers.some(p=>key==="batch-"+p.batch))range=key;
+    else if(range.startsWith("batch-"))range="all";
+    document.title=homeTitle;
     shown="";currentPaper=null;toc=[];slot.replaceChildren();book.hidden=true;$("controls").hidden=true;shelf.hidden=false;
     filter();window.scrollTo(0,homeScroll);schedule();return;
   }
