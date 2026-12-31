@@ -38,8 +38,7 @@ function chapterLink(parent,ch,active=false){
   if(active)a.setAttribute("aria-current","page");
   return a;
 }
-const lastBatch = Math.max(...papers.map(p=>p.batch));
-const storageKey = "paper-shelf.public.v1";
+const storageKey = document.body.dataset.records || "paper-shelf.public.v1";
 const book = $("book"), menu = $("menu"), slot = $("articleSlot"), shelf = $("shelf");
 
 let range = "all", shown = "", currentPaper = null, toc = [], homeScroll=0, frame=0;
@@ -64,7 +63,7 @@ for(const p of papers){
     const body=$("tpl-"+ch.route).content;
     return (body.textContent+" "+all(body,"img").map(img=>img.alt).join(" ")).replace(/\s+/g," ").trim();
   });
-  index.set(p.id,{text, plain:[p.name,p.key,p.title,p.venue,p.topic,p.question,p.edition,...text].join(" ").toLowerCase()});
+  index.set(p.id,{text, plain:[p.name,p.title,p.venue,p.topic,p.question,p.edition,...text].join(" ").toLowerCase()});
 }
 for(const g of guides)pages.set(g.id,{guide:g});
 function readRecords(raw){
@@ -158,14 +157,17 @@ function starButton(parent,p){
 function card(p,query){
   const item=make($("list"),"li",null),url="#"+p.chapters[0].route;
   item.dataset.id=p.id;
-  make(item,"span",String(p.order).padStart(2,"0"),"num");
+  const rank=String(p.order).padStart(2,"0");
+  make(item,"span",rank,"num");
   const cover=link(item,"",url,"cover");
   cover.tabIndex=-1;cover.setAttribute("aria-label","阅读 "+p.name);
   const picture=make(cover,"img",null);
-  picture.alt=p.coverAlt;picture.width=236;picture.height=134;
+  picture.alt=p.coverAlt||p.name+" 论文原图";picture.width=236;picture.height=134;
   picture.loading=p.order<=4?"eager":"lazy";picture.decoding="async";picture.src=p.cover;
   const head=make(item,"div",null,"cardHead");
-  link(make(head,"h2",null),p.name,url);
+  const heading=make(head,"h2",null);
+  heading.dataset.order=rank;
+  link(heading,p.name,url);
   const meta=make(head,"div",null,"meta");
   make(meta,"span",p.venue,"venue");make(meta,"span",p.topic);
   if(record(p).state!==states[0])make(meta,"span",record(p).state,"badge");
@@ -187,7 +189,7 @@ function card(p,query){
   }
 }
 function inRange(p,key){
-  return key==="all"||key===p.kind||key==="batch-"+p.batch||(key==="star"&&record(p).star);
+  return key==="all"||key===p.kind||(key==="star"&&record(p).star);
 }
 function updateFilters(){
   for(const b of all($("filters"),"button")){
@@ -198,13 +200,16 @@ function updateFilters(){
 }
 function filter(){
   const words=$("search").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const byRank=words[0]?.match(/^(?:[#＃]|第)(\d+)篇?$/);
+  if(byRank)words.shift();
   const state=$("state").value,topic=$("topic").value;
   const subset=papers.filter(p=>inRange(p,range)&&(!state||state===record(p).state)
-    &&(!topic||p.topic===topic)&&words.every(w=>index.get(p.id).plain.includes(w)));
+    &&(!byRank||p.order===Number(byRank[1]))&&(!topic||p.topic===topic)
+    &&words.every(w=>index.get(p.id).plain.includes(w)));
   $("list").replaceChildren();
   subset.forEach(p=>card(p,words));
   updateFilters();
-  const filtered=words.length||topic||state||range!=="all";
+  const filtered=byRank||words.length||topic||state||range!=="all";
   $("count").textContent=filtered?"找到 "+subset.length+" 篇论文":"共 "+subset.length+" 篇论文，按推荐顺序排列";
   $("reset").hidden=!filtered;
   $("empty").hidden=!!subset.length;
@@ -241,6 +246,7 @@ $("importFile").onchange=async ev=>{
   }catch(e){setStatus("导入失败。"+e.message)}
   ev.target.value="";
 };
+
 function setMenu(open){
   menu.classList.toggle("show",open);
   $("tocToggle").setAttribute("aria-expanded",String(open));
@@ -308,6 +314,7 @@ function renderEntry(key,entry){
   if(p){neighbor("next",1);neighbor("prev",-1)}
   else link($("prev"),"回到精读库","#home");
   slot.replaceChildren($("tpl-"+key).content.cloneNode(true));
+
   menu.scrollTop=0;
   toc=all(slot,"h2").map(h=>[h,link($("headings"),h.textContent,"#"+key+"/"+encodeURIComponent(h.id))]);
   if($("desk")){
@@ -403,11 +410,11 @@ if($("viewPhoto")){
 function page(){
   const [key,raw]=location.hash.slice(1).split("/"),entry=pages.get(key);
 
+
   setMenu(false);
   $("homeTools").hidden=!!entry;$("topline").hidden=!entry;
   if(!entry){
-    if(papers.some(p=>key==="batch-"+p.batch))range=key;
-    else if(range.startsWith("batch-"))range="all";
+    if(key.startsWith("batch-"))range="all";
     document.title=homeTitle;
     shown="";currentPaper=null;toc=[];slot.replaceChildren();book.hidden=true;$("controls").hidden=true;shelf.hidden=false;
     filter();window.scrollTo(0,homeScroll);schedule();return;
@@ -434,11 +441,11 @@ if("scrollRestoration" in history)history.scrollRestoration="manual";
 window.PaperShelf=Object.freeze({
   version:1,
   catalog:()=>JSON.parse(JSON.stringify(db)),
-  batch(n=lastBatch){
-    if(!papers.some(p=>p.batch===n))throw Error("本批尚无已收录文章");
+  // Older bookmarks and clients still open the complete reading list.
+  batch(){
     $("search").value=$("topic").value=$("state").value="";
-    homeScroll=0;
-    if(location.hash==="#batch-"+n)page();else location.hash="batch-"+n;
+    homeScroll=0;range="all";
+    if(location.hash==="#home")page();else location.hash="home";
   },
   open(id,key="read"){
     const p=papers.find(p=>p.id===id),route=p?.chapters.find(c=>c.key===key)?.route;

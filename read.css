@@ -157,6 +157,9 @@ article blockquote p{margin:.45em 0}
 article hr{border:0;border-top:1px solid var(--rule)}
 article details{border-bottom:1px solid var(--rule);padding:10px 0}
 article summary{font-weight:600;color:var(--teal);cursor:pointer}
+article details.focus{margin:0 0 1.2em;padding:0;border:0;font-size:.95em}
+article details.focus summary{width:fit-content;min-height:34px;padding:3px 0}
+article details.focus p{margin:.4em 0 0;border-left:3px solid var(--teal);padding:.65em 1em;background:var(--light);line-height:1.8}
 article details.answer{padding:0 1em;border:1px solid var(--rule);background:var(--light);border-radius:10px;margin-top:18px}
 article details.answer summary{padding:.6em 0}
 article details.answer[open] summary{border-bottom:1px solid var(--rule)}
@@ -260,6 +263,7 @@ article a.source-note:focus-visible{background:var(--pale)}
  .cardHead{display:block}
  .cover{border-radius:9px}
  #list h2{font-size:20px;line-height:1.35}
+ #list h2::before{content:attr(data-order);font:13px/1 var(--mono);color:var(--muted);margin-right:.55em;vertical-align:.1em}
  .meta{gap:4px 9px;font-size:12px;margin-top:4px}
  .venue{padding:1px 5px;font-size:11px}
  #list p{margin-top:4px;font-size:15.5px;line-height:1.7}
